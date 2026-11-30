@@ -11,12 +11,10 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-
 <header>
   <h1>🚐 Stock Furgoneta</h1>
   <span class="badge" id="total-badge">0 uds</span>
 </header>
-
 <div class="container">
   <div class="tabs">
     <button class="tab-btn active" onclick="switchTab('operar')">Escáner</button>
@@ -24,88 +22,63 @@
     <button class="tab-btn" onclick="switchTab('historial')">Historial</button>
     <button class="tab-btn" onclick="switchTab('backup')">Copia</button>
   </div>
-
   <section id="tab-operar">
     <div class="card">
       <div class="mode-switch">
         <button id="btn-mode-in" class="mode-btn active-in" onclick="setMode('ENTRADA')">📥 ENTRADA</button>
         <button id="btn-mode-out" class="mode-btn" onclick="setMode('SALIDA')">📤 SALIDA</button>
       </div>
-
       <button id="btn-toggle-cam" class="btn btn-cam" onclick="toggleScanner()">📷 Activar Cámara</button>
-      <div id="reader-wrapper">
-        <div id="reader"></div>
-      </div>
-      <div id="auto-scan-hint" class="auto-hint">
-        ⚡ Escaneo automático activo: 2 s entre lecturas (cualquier código), pita y registra 1 ud.
-      </div>
-
+      <button id="btn-undo-last" class="btn-undo" onclick="deshacerUltimoMovimiento()" disabled style="width:100%; margin-top:10px;">↩️ Deshacer último movimiento</button>
+      <div id="reader-wrapper"><div id="reader"></div></div>
+      <div id="auto-scan-hint" class="auto-hint">⚡ Escaneo automático activo: 2 s entre lecturas (cualquier código), pita y registra 1 ud.</div>
       <label for="barcode-input">Código de barras / Referencia</label>
       <input type="text" id="barcode-input" placeholder="Escanea o escribe 8 dígitos..." autocomplete="off" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" />
-
       <label>Unidades por escaneo / registro</label>
       <div class="qty-row">
         <button type="button" class="qty-btn" onclick="changeQty(-1)">−</button>
         <input type="number" id="qty-input" value="1" min="1" />
         <button type="button" class="qty-btn" onclick="changeQty(1)">+</button>
       </div>
-
       <label for="date-input">Fecha del movimiento</label>
       <input type="date" id="date-input" />
-
       <button id="btn-save" class="btn btn-submit-in" onclick="registrarMovimiento()">✅ Registrar ENTRADA</button>
     </div>
-
     <div class="card">
-      <div class="section-header-row">
-        <div style="font-size:0.85rem; font-weight:700; color:var(--muted);">Últimos 5 movimientos</div>
-        <button id="btn-undo-last" class="btn-undo" onclick="deshacerUltimoMovimiento()" disabled>↩️ Deshacer último</button>
-      </div>
+      <div style="font-size:0.85rem; font-weight:700; color:var(--muted);">Últimos 5 movimientos</div>
       <div id="recent-list"></div>
     </div>
   </section>
-
   <section id="tab-stock" class="hidden">
     <div class="card">
       <input type="text" id="search-stock" placeholder="🔍 Filtrar por código..." oninput="renderStock()" />
-      <label class="small-toggle">
-        <input type="checkbox" id="show-zero" onchange="renderStock()" />
-        Mostrar también piezas normales agotadas (0 uds)
-      </label>
+      <label class="small-toggle"><input type="checkbox" id="show-zero" onchange="renderStock()" /> Mostrar también piezas normales agotadas (0 uds)</label>
       <div id="stock-list"></div>
     </div>
   </section>
-
   <section id="tab-historial" class="hidden">
     <div class="card">
       <input type="text" id="search-history" placeholder="🔍 Buscar código o fecha (AAAA-MM-DD)..." oninput="renderHistory()" />
       <div id="history-list"></div>
     </div>
   </section>
-
   <section id="tab-backup" class="hidden">
     <div class="card">
       <h3 style="margin-top:0;">Copia de seguridad local</h3>
-      <p style="font-size:0.88rem; color:var(--muted); line-height:1.4;">
-        Todos los datos se guardan exclusivamente en la base de datos interna de este navegador (IndexedDB). Exporta un archivo de vez en cuando para no perder tu historial si limpias el móvil.
-      </p>
+      <p style="font-size:0.88rem; color:var(--muted); line-height:1.4;">Todos los datos se guardan exclusivamente en la base de datos interna de este navegador (IndexedDB). Exporta un archivo de vez en cuando para no perder tu historial si limpias el móvil.</p>
       <button class="btn btn-submit-in" style="margin-bottom:10px;" onclick="exportarJSON()">⬇️ Exportar copia (JSON)</button>
       <button class="btn btn-cam" style="margin-bottom:16px;" onclick="exportarCSV()">📊 Exportar movimientos (CSV / Excel)</button>
-
       <label for="import-file">Restaurar desde archivo JSON</label>
       <input type="file" id="import-file" accept=".json" onchange="importarJSON(event)" style="color:var(--muted);" />
     </div>
   </section>
 </div>
-
 <div id="toast"></div>
-
 <script>
   const DB_NAME = 'FurgonetaInventarioDB';
   const DB_VERSION = 1;
   const DIAS_LIMITE_DEVOLUCION = 3;
   const SCAN_COOLDOWN_MS = 2000;
-
   let db;
   let currentMode = 'ENTRADA';
   let html5QrCode = null;
@@ -114,50 +87,36 @@
   let audioCtx = null;
 
   function playBeep(freq = 1800, durationMs = 220) {
-  try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    if (!audioCtx) audioCtx = new AudioContextClass();
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    // Volumen más alto (0.6 en vez de 0.18)
-    gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
-    // Pequeño ataque y caída suave para evitar "clics" y que suene limpio
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + durationMs / 1000);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + durationMs / 1000);
-  } catch (e) {}
-}
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!audioCtx) audioCtx = new AudioContextClass();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + durationMs / 1000);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + durationMs / 1000);
+    } catch (e) {}
+  }
 
   function initDB() {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-      request.onupgradeneeded = (e) => {
+      request.onupgradeneeded = e => {
         const database = e.target.result;
         if (!database.objectStoreNames.contains('movimientos')) {
           const movStore = database.createObjectStore('movimientos', { keyPath: 'id', autoIncrement: true });
           movStore.createIndex('codigo', 'codigo', { unique: false });
           movStore.createIndex('fecha', 'fecha', { unique: false });
         }
-        if (!database.objectStoreNames.contains('stock')) {
-          database.createObjectStore('stock', { keyPath: 'codigo' });
-        }
+        if (!database.objectStoreNames.contains('stock')) database.createObjectStore('stock', { keyPath: 'codigo' });
       };
-
-      request.onsuccess = (e) => {
-        db = e.target.result;
-        resolve(db);
-      };
-
-      request.onerror = (e) => reject(e.target.error);
+      request.onsuccess = e => { db = e.target.result; resolve(db); };
+      request.onerror = e => reject(e.target.error);
     });
   }
 
@@ -166,19 +125,11 @@
     await initDB();
     await refreshAllViews();
   });
-
   function getLocalTodayISO() {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }
-
-  function setTodayDate() {
-    document.getElementById('date-input').value = getLocalTodayISO();
-  }
-
+  function setTodayDate() { document.getElementById('date-input').value = getLocalTodayISO(); }
   function calcularDiasTranscurridos(fechaISO) {
     if (!fechaISO) return 0;
     const partes = fechaISO.split('-').map(Number);
@@ -186,530 +137,247 @@
     const origen = new Date(partes[0], partes[1] - 1, partes[2]);
     const hoyStr = getLocalTodayISO().split('-').map(Number);
     const hoy = new Date(hoyStr[0], hoyStr[1] - 1, hoyStr[2]);
-    const diffMs = hoy - origen;
-    return Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    return Math.floor((hoy - origen) / (1000 * 60 * 60 * 24));
   }
-
   function showToast(msg) {
     const t = document.getElementById('toast');
-    t.textContent = msg;
-    t.style.display = 'block';
-    clearTimeout(t._timer);
+    t.textContent = msg; t.style.display = 'block'; clearTimeout(t._timer);
     t._timer = setTimeout(() => { t.style.display = 'none'; }, 2400);
   }
-
   function switchTab(tabName) {
-    ['operar', 'stock', 'historial', 'backup'].forEach(t => {
-      document.getElementById('tab-' + t).classList.toggle('hidden', t !== tabName);
-    });
-    const btns = document.querySelectorAll('.tab-btn');
+    ['operar', 'stock', 'historial', 'backup'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== tabName));
     const map = { operar: 0, stock: 1, historial: 2, backup: 3 };
-    btns.forEach((b, i) => b.classList.toggle('active', i === map[tabName]));
-
-    if (tabName !== 'operar' && isScanning) {
-      stopScanner();
-    }
+    document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === map[tabName]));
+    if (tabName !== 'operar' && isScanning) stopScanner();
     refreshAllViews();
   }
-
   function setMode(mode) {
     currentMode = mode;
-    const btnIn = document.getElementById('btn-mode-in');
-    const btnOut = document.getElementById('btn-mode-out');
-    const btnSave = document.getElementById('btn-save');
-
+    const btnIn = document.getElementById('btn-mode-in'), btnOut = document.getElementById('btn-mode-out'), btnSave = document.getElementById('btn-save');
     if (mode === 'ENTRADA') {
-      btnIn.className = 'mode-btn active-in';
-      btnOut.className = 'mode-btn';
-      btnSave.className = 'btn btn-submit-in';
-      btnSave.textContent = '✅ Registrar ENTRADA';
+      btnIn.className = 'mode-btn active-in'; btnOut.className = 'mode-btn';
+      btnSave.className = 'btn btn-submit-in'; btnSave.textContent = '✅ Registrar ENTRADA';
     } else {
-      btnIn.className = 'mode-btn';
-      btnOut.className = 'mode-btn active-out';
-      btnSave.className = 'btn btn-submit-out';
-      btnSave.textContent = '📤 Registrar SALIDA / DEVOLUCIÓN';
+      btnIn.className = 'mode-btn'; btnOut.className = 'mode-btn active-out';
+      btnSave.className = 'btn btn-submit-out'; btnSave.textContent = '📤 Registrar SALIDA / DEVOLUCIÓN';
     }
   }
-
   function changeQty(delta) {
     const input = document.getElementById('qty-input');
-    const next = Math.max(1, (parseInt(input.value, 10) || 1) + delta);
-    input.value = next;
+    input.value = Math.max(1, (parseInt(input.value, 10) || 1) + delta);
   }
-
-  async function toggleScanner() {
-    if (isScanning) {
-      await stopScanner();
-    } else {
-      await startScanner();
-    }
-  }
-
+  async function toggleScanner() { if (isScanning) await stopScanner(); else await startScanner(); }
   async function startScanner() {
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (AudioContextClass) {
-        if (!audioCtx) audioCtx = new AudioContextClass();
-        if (audioCtx.state === 'suspended') await audioCtx.resume();
-      }
+      if (AudioContextClass) { if (!audioCtx) audioCtx = new AudioContextClass(); if (audioCtx.state === 'suspended') await audioCtx.resume(); }
     } catch (e) {}
-
-    const wrapper = document.getElementById('reader-wrapper');
-    const hint = document.getElementById('auto-scan-hint');
-    const btn = document.getElementById('btn-toggle-cam');
-    wrapper.style.display = 'block';
-    hint.style.display = 'block';
-    btn.textContent = '⏹️ Detener Cámara';
-    btn.classList.add('scanning');
-    lastScanTime = Date.now();
-
+    const wrapper = document.getElementById('reader-wrapper'), hint = document.getElementById('auto-scan-hint'), btn = document.getElementById('btn-toggle-cam');
+    wrapper.style.display = 'block'; hint.style.display = 'block'; btn.textContent = '⏹️ Detener Cámara'; btn.classList.add('scanning'); lastScanTime = Date.now();
     try {
       html5QrCode = new Html5Qrcode('reader');
-      await html5QrCode.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 250, height: 140 } },
-        (decodedText) => {
-          const cleanCode = decodedText.trim().toUpperCase();
-          if (!cleanCode) return;
-
-          const now = Date.now();
-          if ((now - lastScanTime) < SCAN_COOLDOWN_MS) return;
-          lastScanTime = now;
-
-          const unidades = Math.max(1, parseInt(document.getElementById('qty-input').value, 10) || 1);
-          playBeep(currentMode === 'ENTRADA' ? 2000 : 1400, 220);
-          if (navigator.vibrate) navigator.vibrate(90);
-
-          registrarMovimiento(cleanCode, currentMode, unidades, true);
-        },
-        () => {}
-      );
+      await html5QrCode.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 140 } }, decodedText => {
+        const cleanCode = decodedText.trim().toUpperCase();
+        if (!cleanCode) return;
+        const now = Date.now(); if (now - lastScanTime < SCAN_COOLDOWN_MS) return; lastScanTime = now;
+        const unidades = Math.max(1, parseInt(document.getElementById('qty-input').value, 10) || 1);
+        playBeep(currentMode === 'ENTRADA' ? 2000 : 1400, 220);
+        if (navigator.vibrate) navigator.vibrate(90);
+        registrarMovimiento(cleanCode, currentMode, unidades, true);
+      }, () => {});
       isScanning = true;
     } catch (err) {
-      wrapper.style.display = 'none';
-      hint.style.display = 'none';
-      btn.textContent = '📷 Activar Cámara';
-      btn.classList.remove('scanning');
+      wrapper.style.display = 'none'; hint.style.display = 'none'; btn.textContent = '📷 Activar Cámara'; btn.classList.remove('scanning');
       showToast('No se pudo abrir la cámara (requiere HTTPS o permisos).');
     }
   }
-
   async function stopScanner() {
-    const wrapper = document.getElementById('reader-wrapper');
-    const hint = document.getElementById('auto-scan-hint');
-    const btn = document.getElementById('btn-toggle-cam');
-    if (html5QrCode && isScanning) {
-      try {
-        await html5QrCode.stop();
-        html5QrCode.clear();
-      } catch (e) {}
-    }
-    isScanning = false;
-    wrapper.style.display = 'none';
-    hint.style.display = 'none';
-    btn.textContent = '📷 Activar Cámara';
-    btn.classList.remove('scanning');
+    const wrapper = document.getElementById('reader-wrapper'), hint = document.getElementById('auto-scan-hint'), btn = document.getElementById('btn-toggle-cam');
+    if (html5QrCode && isScanning) { try { await html5QrCode.stop(); html5QrCode.clear(); } catch (e) {} }
+    isScanning = false; wrapper.style.display = 'none'; hint.style.display = 'none'; btn.textContent = '📷 Activar Cámara'; btn.classList.remove('scanning');
   }
-
   function toggleFijaStock(codigo) {
-    const tx = db.transaction('stock', 'readwrite');
-    const store = tx.objectStore('stock');
-    const req = store.get(codigo);
-
+    const tx = db.transaction('stock', 'readwrite'), store = tx.objectStore('stock'), req = store.get(codigo);
     req.onsuccess = () => {
-      const item = req.result;
-      if (!item) return;
-      item.esFija = !item.esFija;
-      store.put(item);
-      tx.oncomplete = () => {
-        showToast(item.esFija
-          ? `📌 ${codigo} marcada como pieza fija de stock`
-          : `🔓 ${codigo} pasa a pieza normal`);
-        refreshAllViews();
-      };
+      const item = req.result; if (!item) return;
+      item.esFija = !item.esFija; store.put(item);
+      tx.oncomplete = () => { showToast(item.esFija ? `📌 ${codigo} marcada como pieza fija de stock` : `🔓 ${codigo} pasa a pieza normal`); refreshAllViews(); };
     };
   }
-
   function registrarMovimiento(codigoForzado = null, modoForzado = null, unidadesForzadas = null, desdeCamara = false) {
     const codigo = (codigoForzado ?? document.getElementById('barcode-input').value).trim().toUpperCase();
     const tipo = modoForzado ?? currentMode;
     const unidades = unidadesForzadas ?? (parseInt(document.getElementById('qty-input').value, 10) || 1);
     const fecha = document.getElementById('date-input').value || getLocalTodayISO();
-
-    if (!codigo) {
-      showToast('Introduce o escanea un código primero.');
-      return;
-    }
-
-    const tx = db.transaction(['movimientos', 'stock'], 'readwrite');
-    const movStore = tx.objectStore('movimientos');
-    const stockStore = tx.objectStore('stock');
-
+    if (!codigo) { showToast('Introduce o escanea un código primero.'); return; }
+    const tx = db.transaction(['movimientos', 'stock'], 'readwrite'), movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     const getReq = stockStore.get(codigo);
-
     getReq.onsuccess = () => {
-      const actual = getReq.result || {
-        codigo,
-        unidades: 0,
-        enStock: false,
-        ultimaFecha: fecha,
-        fechaEntradaActual: fecha,
-        esFija: false
-      };
-
-      let nuevoSaldo = actual.unidades;
-      let fechaEntradaActual = actual.fechaEntradaActual || actual.ultimaFecha || fecha;
-
+      const actual = getReq.result || { codigo, unidades: 0, enStock: false, ultimaFecha: fecha, fechaEntradaActual: fecha, esFija: false };
+      let nuevoSaldo = actual.unidades, fechaEntradaActual = actual.fechaEntradaActual || actual.ultimaFecha || fecha;
       if (tipo === 'ENTRADA') {
-        if (actual.unidades <= 0 || !fechaEntradaActual) {
-          fechaEntradaActual = fecha;
-        } else if (fecha < fechaEntradaActual) {
-          fechaEntradaActual = fecha;
-        }
+        if (actual.unidades <= 0 || !fechaEntradaActual) fechaEntradaActual = fecha;
+        else if (fecha < fechaEntradaActual) fechaEntradaActual = fecha;
         nuevoSaldo += unidades;
       } else {
-        if (actual.unidades < unidades) {
-          showToast(`⚠️ Aviso: tenías ${actual.unidades} uds en stock.`);
-        }
+        if (actual.unidades < unidades) showToast(`⚠️ Aviso: tenías ${actual.unidades} uds en stock.`);
         nuevoSaldo = Math.max(0, actual.unidades - unidades);
-        if (nuevoSaldo === 0) {
-          fechaEntradaActual = null;
-        }
+        if (nuevoSaldo === 0) fechaEntradaActual = null;
       }
-
       const enStock = nuevoSaldo > 0;
-
-      movStore.add({
-        codigo,
-        fecha,
-        timestamp: new Date().toISOString(),
-        tipo,
-        unidades,
-        enStockTrasMovimiento: enStock
-      });
-
-      stockStore.put({
-        codigo,
-        unidades: nuevoSaldo,
-        enStock,
-        ultimaFecha: fecha,
-        fechaEntradaActual,
-        esFija: Boolean(actual.esFija)
-      });
+      movStore.add({ codigo, fecha, timestamp: new Date().toISOString(), tipo, unidades, enStockTrasMovimiento: enStock });
+      stockStore.put({ codigo, unidades: nuevoSaldo, enStock, ultimaFecha: fecha, fechaEntradaActual, esFija: Boolean(actual.esFija) });
     };
-
     tx.oncomplete = () => {
-      if (!codigoForzado) {
-        document.getElementById('barcode-input').value = '';
-        document.getElementById('qty-input').value = '1';
-      }
-      const prefijo = desdeCamara ? '⚡ Auto' : '✅';
-      showToast(`${prefijo} ${tipo}: ${tipo === 'ENTRADA' ? '+' : '-'}${unidades} ${codigo}`);
-      refreshAllViews();
+      if (!codigoForzado) { document.getElementById('barcode-input').value = ''; document.getElementById('qty-input').value = '1'; }
+      showToast(`${desdeCamara ? '⚡ Auto' : '✅'} ${tipo}: ${tipo === 'ENTRADA' ? '+' : '-'}${unidades} ${codigo}`); refreshAllViews();
     };
   }
-
   async function deshacerUltimoMovimiento() {
     const movimientos = await getAllFromStore('movimientos');
-    if (!movimientos.length) {
-      showToast('No hay movimientos para deshacer.');
-      return;
-    }
-
+    if (!movimientos.length) { showToast('No hay movimientos para deshacer.'); return; }
     const ultimo = [...movimientos].sort((a, b) => (b.id || 0) - (a.id || 0))[0];
     const restantes = movimientos.filter(m => m.id !== ultimo.id);
-
-    const tx = db.transaction(['movimientos', 'stock'], 'readwrite');
-    const movStore = tx.objectStore('movimientos');
-    const stockStore = tx.objectStore('stock');
-
+    const tx = db.transaction(['movimientos', 'stock'], 'readwrite'), movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     movStore.delete(ultimo.id);
-
     const getStockReq = stockStore.get(ultimo.codigo);
     getStockReq.onsuccess = () => {
-      const actual = getStockReq.result || {
-        codigo: ultimo.codigo,
-        unidades: 0,
-        enStock: false,
-        ultimaFecha: ultimo.fecha,
-        fechaEntradaActual: null,
-        esFija: false
-      };
-
-      let nuevoSaldo = actual.unidades;
-      if (ultimo.tipo === 'ENTRADA') {
-        nuevoSaldo = Math.max(0, actual.unidades - ultimo.unidades);
-      } else {
-        nuevoSaldo = actual.unidades + ultimo.unidades;
-      }
-
-      const movsCodigo = restantes
-        .filter(m => m.codigo === ultimo.codigo)
-        .sort((a, b) => (b.id || 0) - (a.id || 0));
-
+      const actual = getStockReq.result || { codigo: ultimo.codigo, unidades: 0, enStock: false, ultimaFecha: ultimo.fecha, fechaEntradaActual: null, esFija: false };
+      const nuevoSaldo = ultimo.tipo === 'ENTRADA' ? Math.max(0, actual.unidades - ultimo.unidades) : actual.unidades + ultimo.unidades;
+      const movsCodigo = restantes.filter(m => m.codigo === ultimo.codigo).sort((a, b) => (b.id || 0) - (a.id || 0));
       const ultimaFecha = movsCodigo.length ? movsCodigo[0].fecha : null;
+      const entradas = movsCodigo.filter(m => m.tipo === 'ENTRADA');
+      const fechaEntradaActual = nuevoSaldo > 0 ? (entradas.length ? entradas[0].fecha : (ultimaFecha || ultimo.fecha)) : null;
+      stockStore.put({ codigo: ultimo.codigo, unidades: nuevoSaldo, enStock: nuevoSaldo > 0, ultimaFecha, fechaEntradaActual, esFija: Boolean(actual.esFija) });
+    };
+    tx.oncomplete = () => { showToast(`↩️ Deshecho: ${ultimo.tipo} ${ultimo.unidades}x ${ultimo.codigo}`); refreshAllViews(); };
+  }
 
-      let fechaEntradaActual = null;
-      if (nuevoSaldo > 0) {
-        const entradas = movsCodigo.filter(m => m.tipo === 'ENTRADA');
-        fechaEntradaActual = entradas.length ? entradas[0].fecha : (ultimaFecha || ultimo.fecha);
+  // Elimina un movimiento y reconstruye el saldo y el estado de cada movimiento
+  // posterior de ese código como si el registro borrado nunca hubiera existido.
+  async function eliminarMovimiento(id) {
+    const movimientos = await getAllFromStore('movimientos');
+    const eliminado = movimientos.find(m => m.id === id);
+    if (!eliminado) { showToast('No se encontró el movimiento.'); return; }
+    const confirmado = window.confirm(`¿Eliminar el movimiento ${eliminado.tipo} de ${eliminado.unidades} ud(s) para ${eliminado.codigo} del ${eliminado.fecha}? Se recalculará el stock. Esta acción no se puede deshacer.`);
+    if (!confirmado) return;
+
+    const relacionados = movimientos.filter(m => m.codigo === eliminado.codigo && m.id !== id).sort((a, b) => a.id - b.id);
+    const stockItems = await getAllFromStore('stock');
+    const stockActual = stockItems.find(item => item.codigo === eliminado.codigo);
+    let saldo = 0, fechaEntradaActual = null, ultimaFecha = null;
+    const actualizados = relacionados.map(m => {
+      if (m.tipo === 'ENTRADA') {
+        if (saldo <= 0 || !fechaEntradaActual) fechaEntradaActual = m.fecha;
+        else if (m.fecha < fechaEntradaActual) fechaEntradaActual = m.fecha;
+        saldo += Number(m.unidades) || 0;
+      } else {
+        saldo = Math.max(0, saldo - (Number(m.unidades) || 0));
+        if (saldo === 0) fechaEntradaActual = null;
       }
+      ultimaFecha = m.fecha;
+      return { ...m, enStockTrasMovimiento: saldo > 0 };
+    });
 
+    const tx = db.transaction(['movimientos', 'stock'], 'readwrite');
+    const movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
+    movStore.delete(id);
+    actualizados.forEach(m => movStore.put(m));
+    if (relacionados.length || stockActual?.esFija) {
       stockStore.put({
-        codigo: ultimo.codigo,
-        unidades: nuevoSaldo,
-        enStock: nuevoSaldo > 0,
+        codigo: eliminado.codigo,
+        unidades: saldo,
+        enStock: saldo > 0,
         ultimaFecha,
-        fechaEntradaActual,
-        esFija: Boolean(actual.esFija)
+        fechaEntradaActual: saldo > 0 ? fechaEntradaActual : null,
+        esFija: Boolean(stockActual?.esFija)
       });
-    };
-
-    tx.oncomplete = () => {
-      showToast(`↩️ Deshecho: ${ultimo.tipo} ${ultimo.unidades}x ${ultimo.codigo}`);
-      refreshAllViews();
-    };
+    } else {
+      stockStore.delete(eliminado.codigo);
+    }
+    tx.oncomplete = () => { showToast(`🗑️ Movimiento eliminado; stock de ${eliminado.codigo} recalculado.`); refreshAllViews(); };
+    tx.onerror = () => showToast('❌ No se pudo eliminar el movimiento.');
   }
 
   function getAllFromStore(storeName) {
-    return new Promise((resolve) => {
-      const tx = db.transaction(storeName, 'readonly');
-      const req = tx.objectStore(storeName).getAll();
+    return new Promise(resolve => {
+      const tx = db.transaction(storeName, 'readonly'), req = tx.objectStore(storeName).getAll();
       req.onsuccess = () => resolve(req.result || []);
     });
   }
-
   async function refreshAllViews() {
-    const [stockItems, movimientos] = await Promise.all([
-      getAllFromStore('stock'),
-      getAllFromStore('movimientos')
-    ]);
-
-    const totalUds = stockItems.reduce((acc, item) => acc + (item.unidades || 0), 0);
-    document.getElementById('total-badge').textContent = `${totalUds} uds`;
-
-    const undoBtn = document.getElementById('btn-undo-last');
-    if (undoBtn) {
-      undoBtn.disabled = movimientos.length === 0;
-    }
-
-    renderRecent(movimientos);
-    renderStock(stockItems);
-    renderHistory(movimientos);
+    const [stockItems, movimientos] = await Promise.all([getAllFromStore('stock'), getAllFromStore('movimientos')]);
+    document.getElementById('total-badge').textContent = `${stockItems.reduce((acc, item) => acc + (item.unidades || 0), 0)} uds`;
+    const undoBtn = document.getElementById('btn-undo-last'); if (undoBtn) undoBtn.disabled = movimientos.length === 0;
+    renderRecent(movimientos); renderStock(stockItems); renderHistory(movimientos);
   }
-
   function renderRecent(movimientos) {
     const container = document.getElementById('recent-list');
     const ultimos = [...movimientos].sort((a, b) => (b.id || 0) - (a.id || 0)).slice(0, 5);
-    if (!ultimos.length) {
-      container.innerHTML = '<div class="meta">Sin movimientos todavía.</div>';
-      return;
-    }
-    container.innerHTML = ultimos.map(m => `
-      <div class="item-row">
-        <div>
-          <div class="code-title">${escapeHTML(m.codigo)}</div>
-          <div class="meta">${m.fecha} · ${m.enStockTrasMovimiento ? 'En stock' : 'Sin stock'}</div>
-        </div>
-        <span class="pill ${m.tipo === 'ENTRADA' ? 'pill-in' : 'pill-out'}">
-          ${m.tipo === 'ENTRADA' ? '+' : '-'}${m.unidades}
-        </span>
-      </div>
-    `).join('');
+    if (!ultimos.length) { container.innerHTML = '<div class="meta">Sin movimientos todavía.</div>'; return; }
+    container.innerHTML = ultimos.map(m => `<div class="item-row"><div><div class="code-title">${escapeHTML(m.codigo)}</div><div class="meta">${m.fecha} · ${m.enStockTrasMovimiento ? 'En stock' : 'Sin stock'}</div></div><span class="pill ${m.tipo === 'ENTRADA' ? 'pill-in' : 'pill-out'}">${m.tipo === 'ENTRADA' ? '+' : '-'}${m.unidades}</span></div>`).join('');
   }
-
   async function renderStock(preloadedStock = null) {
     const stockItems = preloadedStock || await getAllFromStore('stock');
-    const query = document.getElementById('search-stock').value.trim().toUpperCase();
-    const showZero = document.getElementById('show-zero').checked;
+    const query = document.getElementById('search-stock').value.trim().toUpperCase(), showZero = document.getElementById('show-zero').checked;
     const container = document.getElementById('stock-list');
-
-    const enriquecidos = stockItems
-      .filter(item => {
-        const esFija = Boolean(item.esFija);
-        return item.unidades > 0 || esFija || showZero;
-      })
-      .filter(item => !query || item.codigo.includes(query))
-      .map(item => {
-        const esFija = Boolean(item.esFija);
-        const refFecha = item.unidades > 0 ? (item.fechaEntradaActual || item.ultimaFecha) : null;
-        const diasEnStock = refFecha ? calcularDiasTranscurridos(refFecha) : 0;
-
-        const alertaAmarillaFija = esFija && item.unidades <= 0;
-        const alertaRojaDevolucion = !esFija && item.unidades > 0 && diasEnStock > DIAS_LIMITE_DEVOLUCION;
-
-        let prioridad = 2;
-        if (alertaAmarillaFija || alertaRojaDevolucion) prioridad = 1;
-
-        return {
-          ...item,
-          esFija,
-          diasEnStock,
-          alertaAmarillaFija,
-          alertaRojaDevolucion,
-          prioridad
-        };
-      })
-      .sort((a, b) => {
-      // Asignamos un grupo de orden a cada pieza:
-      // 0 -> pieza normal con alerta roja (devolver)
-      // 1 -> pieza fija con 0 unidades (reponer)
-      // 2 -> pieza normal (sin alerta roja)
-      // 3 -> pieza fija con >0 unidades
-      function grupo(item) {
-      if (!item.esFija && item.alertaRojaDevolucion) return 0;
-      if (item.esFija && item.unidades <= 0) return 1;
-      if (!item.esFija) return 2;
-      return 3; // fija con unidades > 0
-      }
-
-      const ga = grupo(a);
-      const gb = grupo(b);
-      if (ga !== gb) return ga - gb;
-
-      // Dentro de cada grupo, ordenamos igual que antes:
-      // - alertas rojas: más días en stock primero
-      if (ga === 0) {
-        return b.diasEnStock - a.diasEnStock;
-      }
-      // - el resto: por última fecha descendente
-      return (b.ultimaFecha || '').localeCompare(a.ultimaFecha || '');
-      });
-
-    if (!enriquecidos.length) {
-      container.innerHTML = '<div class="meta">No hay piezas que coincidan.</div>';
-      return;
-    }
-
+    const enriquecidos = stockItems.filter(item => item.unidades > 0 || Boolean(item.esFija) || showZero).filter(item => !query || item.codigo.includes(query)).map(item => {
+      const esFija = Boolean(item.esFija), refFecha = item.unidades > 0 ? (item.fechaEntradaActual || item.ultimaFecha) : null;
+      const diasEnStock = refFecha ? calcularDiasTranscurridos(refFecha) : 0;
+      const alertaAmarillaFija = esFija && item.unidades <= 0, alertaRojaDevolucion = !esFija && item.unidades > 0 && diasEnStock > DIAS_LIMITE_DEVOLUCION;
+      return { ...item, esFija, diasEnStock, alertaAmarillaFija, alertaRojaDevolucion };
+    }).sort((a, b) => {
+      const grupo = item => !item.esFija && item.alertaRojaDevolucion ? 0 : item.esFija && item.unidades <= 0 ? 1 : !item.esFija ? 2 : 3;
+      const ga = grupo(a), gb = grupo(b); if (ga !== gb) return ga - gb;
+      return ga === 0 ? b.diasEnStock - a.diasEnStock : (b.ultimaFecha || '').localeCompare(a.ultimaFecha || '');
+    });
+    if (!enriquecidos.length) { container.innerHTML = '<div class="meta">No hay piezas que coincidan.</div>'; return; }
     container.innerHTML = enriquecidos.map(item => {
-      let claseFila = 'item-row';
-      let clasePill = item.unidades > 0 ? 'pill pill-stock' : 'pill pill-zero';
-      let etiquetaEstado = '';
-
-      if (item.alertaAmarillaFija) {
-        claseFila = 'item-row low-fixed';
-        clasePill = 'pill pill-warn';
-        etiquetaEstado = `<div class="warn-tag">⚠️ REPONER · PIEZA FIJA A 0 UDS</div>`;
-      } else if (item.alertaRojaDevolucion) {
-        claseFila = 'item-row overdue';
-        clasePill = 'pill pill-overdue';
-        etiquetaEstado = `<div class="overdue-tag">🚨 DEVOLVER · ${item.diasEnStock} días en stock</div>`;
-      } else if (item.esFija) {
-        etiquetaEstado = `<div class="fixed-tag">📌 Pieza fija de stock</div>`;
-      }
-
-      return `
-        <div class="${claseFila}">
-          <div>
-            <div class="code-title">${escapeHTML(item.codigo)}</div>
-            <div class="meta">Últ. mov: ${item.ultimaFecha || '-'} · ${item.unidades > 0 ? 'En furgoneta' : 'Sin stock'}</div>
-            ${etiquetaEstado}
-          </div>
-          <div class="row-actions">
-            <span class="${clasePill}">${item.unidades} uds</span>
-            <div class="action-buttons-line">
-              <button class="pin-btn ${item.esFija ? 'active' : ''}" onclick="toggleFijaStock('${escapeHTML(item.codigo)}')">
-                ${item.esFija ? '📌 Fija' : '📌 Marcar fija'}
-              </button>
-              ${item.unidades > 0 ? `<button class="quick-out-btn" onclick="registrarMovimiento('${escapeHTML(item.codigo)}', 'SALIDA', 1)">-1 Salida</button>` : ''}
-            </div>
-          </div>
-        </div>
-      `;
+      let claseFila = 'item-row', clasePill = item.unidades > 0 ? 'pill pill-stock' : 'pill pill-zero', etiquetaEstado = '';
+      if (item.alertaAmarillaFija) { claseFila = 'item-row low-fixed'; clasePill = 'pill pill-warn'; etiquetaEstado = '<div class="warn-tag">⚠️ REPONER · PIEZA FIJA A 0 UDS</div>'; }
+      else if (item.alertaRojaDevolucion) { claseFila = 'item-row overdue'; clasePill = 'pill pill-overdue'; etiquetaEstado = `<div class="overdue-tag">🚨 DEVOLVER · ${item.diasEnStock} días en stock</div>`; }
+      else if (item.esFija) etiquetaEstado = '<div class="fixed-tag">📌 Pieza fija de stock</div>';
+      const codigoSeguro = escapeHTML(item.codigo);
+      return `<div class="${claseFila}"><div><div class="code-title">${codigoSeguro}</div><div class="meta">Últ. mov: ${item.ultimaFecha || '-'} · ${item.unidades > 0 ? 'En furgoneta' : 'Sin stock'}</div>${etiquetaEstado}</div><div class="row-actions"><span class="${clasePill}">${item.unidades} uds</span><div class="action-buttons-line"><button class="pin-btn ${item.esFija ? 'active' : ''}" onclick="toggleFijaStock('${codigoSeguro}')">${item.esFija ? '📌 Fija' : '📌 Marcar fija'}</button>${item.unidades > 0 ? `<button class="quick-out-btn" onclick="registrarMovimiento('${codigoSeguro}', 'SALIDA', 1)">-1 Salida</button>` : ''}</div></div></div>`;
     }).join('');
   }
-
   async function renderHistory(preloadedMovs = null) {
     const movimientos = preloadedMovs || await getAllFromStore('movimientos');
-    const query = document.getElementById('search-history').value.trim().toUpperCase();
-    const container = document.getElementById('history-list');
-
-    const filtrados = [...movimientos]
-      .sort((a, b) => (b.id || 0) - (a.id || 0))
-      .filter(m => !query || m.codigo.includes(query) || m.fecha.includes(query));
-
-    if (!filtrados.length) {
-      container.innerHTML = '<div class="meta">No hay registros en el historial.</div>';
-      return;
-    }
-
-    container.innerHTML = filtrados.map(m => `
-      <div class="item-row">
-        <div>
-          <div class="code-title">${escapeHTML(m.codigo)}</div>
-          <div class="meta">${m.fecha} · ${m.tipo} · Stock: ${m.enStockTrasMovimiento ? 'Sí' : 'No'}</div>
-        </div>
-        <span class="pill ${m.tipo === 'ENTRADA' ? 'pill-in' : 'pill-out'}">
-          ${m.tipo === 'ENTRADA' ? '+' : '-'}${m.unidades}
-        </span>
-      </div>
-    `).join('');
+    const query = document.getElementById('search-history').value.trim().toUpperCase(), container = document.getElementById('history-list');
+    const filtrados = [...movimientos].sort((a, b) => (b.id || 0) - (a.id || 0)).filter(m => !query || m.codigo.includes(query) || m.fecha.includes(query));
+    if (!filtrados.length) { container.innerHTML = '<div class="meta">No hay registros en el historial.</div>'; return; }
+    container.innerHTML = filtrados.map(m => `<div class="item-row"><div><div class="code-title">${escapeHTML(m.codigo)}</div><div class="meta">${m.fecha} · ${m.tipo} · Stock: ${m.enStockTrasMovimiento ? 'Sí' : 'No'}</div></div><div style="display:flex; align-items:center; gap:8px;"><span class="pill ${m.tipo === 'ENTRADA' ? 'pill-in' : 'pill-out'}">${m.tipo === 'ENTRADA' ? '+' : '-'}${m.unidades}</span><button type="button" onclick="eliminarMovimiento(${Number(m.id)})" aria-label="Eliminar movimiento de ${escapeHTML(m.codigo)}" title="Eliminar movimiento" style="border:0; border-radius:8px; padding:8px 10px; background:#b91c1c; color:white; cursor:pointer;">🗑️ Eliminar</button></div></div>`).join('');
   }
-
   async function exportarJSON() {
-    const [stock, movimientos] = await Promise.all([
-      getAllFromStore('stock'),
-      getAllFromStore('movimientos')
-    ]);
+    const [stock, movimientos] = await Promise.all([getAllFromStore('stock'), getAllFromStore('movimientos')]);
     const data = { exportedAt: new Date().toISOString(), stock, movimientos };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    downloadBlob(blob, `backup-furgoneta-${getLocalTodayISO()}.json`);
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `backup-furgoneta-${getLocalTodayISO()}.json`);
   }
-
   async function exportarCSV() {
-    const movimientos = await getAllFromStore('movimientos');
-    const header = 'ID;Codigo;Fecha;Tipo;Unidades;EnStock\n';
-    const rows = movimientos.map(m =>
-      `${m.id};"${m.codigo}";${m.fecha};${m.tipo};${m.unidades};${m.enStockTrasMovimiento ? 'SI' : 'NO'}`
-    ).join('\n');
-    const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
-    downloadBlob(blob, `movimientos-furgoneta-${getLocalTodayISO()}.csv`);
+    const movimientos = await getAllFromStore('movimientos'), header = 'ID;Codigo;Fecha;Tipo;Unidades;EnStock\n';
+    const rows = movimientos.map(m => `${m.id};"${m.codigo}";${m.fecha};${m.tipo};${m.unidades};${m.enStockTrasMovimiento ? 'SI' : 'NO'}`).join('\n');
+    downloadBlob(new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' }), `movimientos-furgoneta-${getLocalTodayISO()}.csv`);
   }
-
   function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
   }
-
   function importarJSON(event) {
-    const file = event.target.files[0];
-    if (!file) return;
+    const file = event.target.files[0]; if (!file) return;
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = e => {
       try {
         const data = JSON.parse(e.target.result);
-        if (!Array.isArray(data.stock) || !Array.isArray(data.movimientos)) {
-          throw new Error('Formato inválido');
-        }
-        const tx = db.transaction(['stock', 'movimientos'], 'readwrite');
-        const stockStore = tx.objectStore('stock');
-        const movStore = tx.objectStore('movimientos');
-
-        stockStore.clear();
-        movStore.clear();
-
-        data.stock.forEach(item => stockStore.put(item));
-        data.movimientos.forEach(mov => movStore.put(mov));
-
-        tx.oncomplete = () => {
-          showToast('✅ Copia restaurada correctamente.');
-          refreshAllViews();
-        };
-      } catch (err) {
-        showToast('❌ Archivo de copia no válido.');
-      }
+        if (!Array.isArray(data.stock) || !Array.isArray(data.movimientos)) throw new Error('Formato inválido');
+        const tx = db.transaction(['stock', 'movimientos'], 'readwrite'), stockStore = tx.objectStore('stock'), movStore = tx.objectStore('movimientos');
+        stockStore.clear(); movStore.clear(); data.stock.forEach(item => stockStore.put(item)); data.movimientos.forEach(mov => movStore.put(mov));
+        tx.oncomplete = () => { showToast('✅ Copia restaurada correctamente.'); refreshAllViews(); };
+      } catch (err) { showToast('❌ Archivo de copia no válido.'); }
     };
     reader.readAsText(file);
   }
-
   function escapeHTML(str) {
-    return String(str).replace(/[&<>"']/g, s => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[s]));
+    return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
   }
 </script>
 </body>
