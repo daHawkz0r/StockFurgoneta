@@ -142,7 +142,7 @@ header h1 {
   gap: 8px;
 }
 .btn:disabled {
-  opacity: 0.45;
+  opacity: 1;
   cursor: not-allowed;
 }
 .btn-cam {
@@ -210,6 +210,20 @@ input[type="text"], input[type="number"], input[type="date"] {
 }
 .btn-submit-in { background: var(--in); color: #022c22; }
 .btn-submit-out { background: var(--out); color: #fff; }
+.btn-submit-in:disabled,
+.btn-submit-out:disabled {
+  background: #475569;
+  color: #cbd5e1;
+  box-shadow: none;
+}
+#barcode-input[aria-invalid="true"] {
+  border-color: #ef4444;
+  background: #2a1015;
+  color: #fecaca;
+}
+#barcode-input[aria-invalid="true"]::placeholder {
+  color: #fca5a5;
+}
 #toast {
   position: fixed;
   bottom: 16px;
