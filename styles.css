@@ -141,6 +141,10 @@ header h1 {
   justify-content: center;
   gap: 8px;
 }
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .btn-cam {
   background: var(--card-2);
   color: var(--text);

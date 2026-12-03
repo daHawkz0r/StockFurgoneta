@@ -33,7 +33,8 @@
       <div id="reader-wrapper"><div id="reader"></div></div>
       <div id="auto-scan-hint" class="auto-hint">⚡ Escaneo automático activo: 2 s entre lecturas (cualquier código), pita y registra 1 ud.</div>
       <label for="barcode-input">Código de barras / Referencia</label>
-      <input type="text" id="barcode-input" placeholder="Escanea o escribe 8 dígitos..." autocomplete="off" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" />
+      <input type="text" id="barcode-input" placeholder="Escanea o escribe 8 dígitos..." autocomplete="off" inputmode="numeric" pattern="[0-9]{8}" minlength="8" maxlength="8" required aria-describedby="barcode-help" />
+      <div id="barcode-help" class="meta">Debes introducir exactamente 8 dígitos.</div>
       <label>Unidades por escaneo / registro</label>
       <div class="qty-row">
         <button type="button" class="qty-btn" onclick="changeQty(-1)">−</button>
@@ -42,7 +43,7 @@
       </div>
       <label for="date-input">Fecha del movimiento</label>
       <input type="date" id="date-input" />
-      <button id="btn-save" class="btn btn-submit-in" onclick="registrarMovimiento()">✅ Registrar ENTRADA</button>
+      <button id="btn-save" class="btn btn-submit-in" onclick="registrarMovimiento()" disabled>✅ Registrar ENTRADA</button>
     </div>
     <div class="card">
       <div style="font-size:0.85rem; font-weight:700; color:var(--muted);">Últimos 5 movimientos</div>
@@ -121,10 +122,25 @@
   }
 
   window.addEventListener('DOMContentLoaded', async () => {
+    configurarValidacionCodigo();
     setTodayDate();
     await initDB();
     await refreshAllViews();
   });
+  function configurarValidacionCodigo() {
+    const input = document.getElementById('barcode-input');
+    const actualizar = () => {
+      input.value = input.value.replace(/\D/g, '').slice(0, 8);
+      const valido = /^\d{8}$/.test(input.value);
+      input.setAttribute('aria-invalid', String(!valido));
+      document.getElementById('btn-save').disabled = !valido;
+    };
+    input.addEventListener('input', actualizar);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && /^\d{8}$/.test(input.value)) registrarMovimiento();
+    });
+    actualizar();
+  }
   function getLocalTodayISO() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -177,8 +193,11 @@
     try {
       html5QrCode = new Html5Qrcode('reader');
       await html5QrCode.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 140 } }, decodedText => {
-        const cleanCode = decodedText.trim().toUpperCase();
-        if (!cleanCode) return;
+        const cleanCode = decodedText.trim();
+        if (!/^\d{8}$/.test(cleanCode)) {
+          showToast('El código debe tener exactamente 8 dígitos.');
+          return;
+        }
         const now = Date.now(); if (now - lastScanTime < SCAN_COOLDOWN_MS) return; lastScanTime = now;
         const unidades = Math.max(1, parseInt(document.getElementById('qty-input').value, 10) || 1);
         playBeep(currentMode === 'ENTRADA' ? 2000 : 1400, 220);
@@ -205,11 +224,14 @@
     };
   }
   function registrarMovimiento(codigoForzado = null, modoForzado = null, unidadesForzadas = null, desdeCamara = false) {
-    const codigo = (codigoForzado ?? document.getElementById('barcode-input').value).trim().toUpperCase();
+    const codigo = String(codigoForzado ?? document.getElementById('barcode-input').value).trim().replace(/\D/g, '');
     const tipo = modoForzado ?? currentMode;
     const unidades = unidadesForzadas ?? (parseInt(document.getElementById('qty-input').value, 10) || 1);
     const fecha = document.getElementById('date-input').value || getLocalTodayISO();
-    if (!codigo) { showToast('Introduce o escanea un código primero.'); return; }
+    if (!/^\d{8}$/.test(codigo)) {
+      showToast('El código debe tener exactamente 8 dígitos.');
+      return;
+    }
     const tx = db.transaction(['movimientos', 'stock'], 'readwrite'), movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     const getReq = stockStore.get(codigo);
     getReq.onsuccess = () => {
