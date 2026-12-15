@@ -338,6 +338,19 @@ input[type="text"], input[type="number"], input[type="date"] {
   font-weight: 700;
   cursor: pointer;
 }
+.delete-movement-btn {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #0f172a;
+  color: var(--muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.delete-movement-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
 .quick-out-btn {
   background: var(--out-dark);
   color: #fecaca;
