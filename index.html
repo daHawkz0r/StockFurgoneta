@@ -80,11 +80,13 @@
   const DB_VERSION = 1;
   const DIAS_LIMITE_DEVOLUCION = 3;
   const SCAN_COOLDOWN_MS = 2000;
+  const SCAN_IDLE_TIMEOUT_MS = 60000;
   let db;
   let currentMode = 'ENTRADA';
   let html5QrCode = null;
   let isScanning = false;
   let lastScanTime = 0;
+  let scanIdleTimer = null;
   let audioCtx = null;
 
   function playBeep(freq = 1800, durationMs = 220) {
@@ -118,14 +120,21 @@
       };
       request.onsuccess = e => { db = e.target.result; resolve(db); };
       request.onerror = e => reject(e.target.error);
+      request.onblocked = () => reject(new Error('La base de datos está bloqueada por otra pestaña.'));
     });
   }
 
   window.addEventListener('DOMContentLoaded', async () => {
     configurarValidacionCodigo();
+    configurarValidacionUnidades();
     setTodayDate();
-    await initDB();
-    await refreshAllViews();
+    try {
+      await initDB();
+      await refreshAllViews();
+    } catch (err) {
+      showToast('❌ No se pudo abrir la base de datos local.');
+      console.error(err);
+    }
   });
   function configurarValidacionCodigo() {
     const input = document.getElementById('barcode-input');
@@ -141,11 +150,23 @@
     });
     actualizar();
   }
+  function configurarValidacionUnidades() {
+    const input = document.getElementById('qty-input');
+    const actualizar = () => {
+      const unidades = parseInt(input.value, 10);
+      if (!Number.isInteger(unidades) || unidades < 1) input.value = '1';
+    };
+    input.addEventListener('change', actualizar);
+  }
   function getLocalTodayISO() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }
-  function setTodayDate() { document.getElementById('date-input').value = getLocalTodayISO(); }
+  function setTodayDate() {
+    const input = document.getElementById('date-input');
+    input.value = getLocalTodayISO();
+    input.max = getLocalTodayISO();
+  }
   function calcularDiasTranscurridos(fechaISO) {
     if (!fechaISO) return 0;
     const partes = fechaISO.split('-').map(Number);
@@ -186,6 +207,14 @@
     input.value = Math.max(1, (parseInt(input.value, 10) || 1) + delta);
   }
   async function toggleScanner() { if (isScanning) await stopScanner(); else await startScanner(); }
+  function resetScanIdleTimer() {
+    clearTimeout(scanIdleTimer);
+    scanIdleTimer = setTimeout(async () => {
+      if (!isScanning) return;
+      await stopScanner();
+      showToast('📷 Cámara apagada por 1 minuto sin lecturas.');
+    }, SCAN_IDLE_TIMEOUT_MS);
+  }
   async function startScanner() {
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -196,6 +225,7 @@
     try {
       html5QrCode = new Html5Qrcode('reader');
       await html5QrCode.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 140 } }, decodedText => {
+        resetScanIdleTimer();
         const cleanCode = decodedText.trim();
         if (!/^\d{8}$/.test(cleanCode)) {
           showToast('El código debe tener exactamente 8 dígitos.');
@@ -208,13 +238,19 @@
         registrarMovimiento(cleanCode, currentMode, unidades, true);
       }, () => {});
       isScanning = true;
+      resetScanIdleTimer();
     } catch (err) {
+      clearTimeout(scanIdleTimer);
+      scanIdleTimer = null;
+      isScanning = false;
       wrapper.style.display = 'none'; hint.style.display = 'none'; btn.textContent = '📷 Activar Cámara'; btn.classList.remove('scanning');
       showToast('No se pudo abrir la cámara (requiere HTTPS o permisos).');
     }
   }
   async function stopScanner() {
     const wrapper = document.getElementById('reader-wrapper'), hint = document.getElementById('auto-scan-hint'), btn = document.getElementById('btn-toggle-cam');
+    clearTimeout(scanIdleTimer);
+    scanIdleTimer = null;
     if (html5QrCode && isScanning) { try { await html5QrCode.stop(); html5QrCode.clear(); } catch (e) {} }
     isScanning = false; wrapper.style.display = 'none'; hint.style.display = 'none'; btn.textContent = '📷 Activar Cámara'; btn.classList.remove('scanning');
   }
@@ -229,12 +265,21 @@
   function registrarMovimiento(codigoForzado = null, modoForzado = null, unidadesForzadas = null, desdeCamara = false) {
     const codigo = String(codigoForzado ?? document.getElementById('barcode-input').value).trim().replace(/\D/g, '');
     const tipo = modoForzado ?? currentMode;
-    const unidades = unidadesForzadas ?? (parseInt(document.getElementById('qty-input').value, 10) || 1);
+    const unidadesSolicitadas = unidadesForzadas ?? parseInt(document.getElementById('qty-input').value, 10);
+    if (!Number.isInteger(unidadesSolicitadas) || unidadesSolicitadas < 1) {
+      showToast('Las unidades deben ser un número entero mayor que 0.');
+      return;
+    }
     const fecha = document.getElementById('date-input').value || getLocalTodayISO();
     if (!/^\d{8}$/.test(codigo)) {
       showToast('El código debe tener exactamente 8 dígitos.');
       return;
     }
+    if (document.getElementById('date-input').value && document.getElementById('date-input').value > getLocalTodayISO()) {
+      showToast('No puedes registrar movimientos con una fecha futura.');
+      return;
+    }
+    let unidades = unidadesSolicitadas;
     const tx = db.transaction(['movimientos', 'stock'], 'readwrite'), movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     const getReq = stockStore.get(codigo);
     getReq.onsuccess = () => {
@@ -245,7 +290,13 @@
         else if (fecha < fechaEntradaActual) fechaEntradaActual = fecha;
         nuevoSaldo += unidades;
       } else {
-        if (actual.unidades < unidades) showToast(`⚠️ Aviso: tenías ${actual.unidades} uds en stock.`);
+        if (actual.unidades <= 0) {
+          showToast(`⚠️ No hay stock disponible para ${codigo}.`);
+          tx.abort();
+          return;
+        }
+        if (actual.unidades < unidades) showToast(`⚠️ Solo había ${actual.unidades} uds; se registrará esa salida.`);
+        unidades = Math.min(unidades, actual.unidades);
         nuevoSaldo = Math.max(0, actual.unidades - unidades);
         if (nuevoSaldo === 0) fechaEntradaActual = null;
       }
@@ -257,25 +308,57 @@
       if (!codigoForzado) { document.getElementById('barcode-input').value = ''; document.getElementById('qty-input').value = '1'; }
       showToast(`${desdeCamara ? '⚡ Auto' : '✅'} ${tipo}: ${tipo === 'ENTRADA' ? '+' : '-'}${unidades} ${codigo}`); refreshAllViews();
     };
+    tx.onerror = () => showToast('❌ No se pudo guardar el movimiento.');
   }
+
+  function recalcularCodigo(movimientos, codigo) {
+    let saldo = 0;
+    let fechaEntradaActual = null;
+    let ultimaFecha = null;
+    const actualizados = movimientos
+      .filter(m => m.codigo === codigo)
+      .sort((a, b) => (a.id || 0) - (b.id || 0))
+      .map(m => {
+        const unidades = Number(m.unidades) || 0;
+        if (m.tipo === 'ENTRADA') {
+          if (saldo <= 0 || !fechaEntradaActual) fechaEntradaActual = m.fecha;
+          else if (m.fecha < fechaEntradaActual) fechaEntradaActual = m.fecha;
+          saldo += unidades;
+        } else {
+          saldo = Math.max(0, saldo - unidades);
+          if (saldo === 0) fechaEntradaActual = null;
+        }
+        ultimaFecha = m.fecha;
+        return { ...m, enStockTrasMovimiento: saldo > 0 };
+      });
+    return { saldo, fechaEntradaActual, ultimaFecha, actualizados };
+  }
+
   async function deshacerUltimoMovimiento() {
     const movimientos = await getAllFromStore('movimientos');
     if (!movimientos.length) { showToast('No hay movimientos para deshacer.'); return; }
     const ultimo = [...movimientos].sort((a, b) => (b.id || 0) - (a.id || 0))[0];
     const restantes = movimientos.filter(m => m.id !== ultimo.id);
+    const stockItems = await getAllFromStore('stock');
+    const stockActual = stockItems.find(item => item.codigo === ultimo.codigo);
+    const recalculado = recalcularCodigo(restantes, ultimo.codigo);
     const tx = db.transaction(['movimientos', 'stock'], 'readwrite'), movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     movStore.delete(ultimo.id);
-    const getStockReq = stockStore.get(ultimo.codigo);
-    getStockReq.onsuccess = () => {
-      const actual = getStockReq.result || { codigo: ultimo.codigo, unidades: 0, enStock: false, ultimaFecha: ultimo.fecha, fechaEntradaActual: null, esFija: false };
-      const nuevoSaldo = ultimo.tipo === 'ENTRADA' ? Math.max(0, actual.unidades - ultimo.unidades) : actual.unidades + ultimo.unidades;
-      const movsCodigo = restantes.filter(m => m.codigo === ultimo.codigo).sort((a, b) => (b.id || 0) - (a.id || 0));
-      const ultimaFecha = movsCodigo.length ? movsCodigo[0].fecha : null;
-      const entradas = movsCodigo.filter(m => m.tipo === 'ENTRADA');
-      const fechaEntradaActual = nuevoSaldo > 0 ? (entradas.length ? entradas[0].fecha : (ultimaFecha || ultimo.fecha)) : null;
-      stockStore.put({ codigo: ultimo.codigo, unidades: nuevoSaldo, enStock: nuevoSaldo > 0, ultimaFecha, fechaEntradaActual, esFija: Boolean(actual.esFija) });
-    };
+    recalculado.actualizados.forEach(m => movStore.put(m));
+    if (recalculado.actualizados.length || stockActual?.esFija) {
+      stockStore.put({
+        codigo: ultimo.codigo,
+        unidades: recalculado.saldo,
+        enStock: recalculado.saldo > 0,
+        ultimaFecha: recalculado.ultimaFecha,
+        fechaEntradaActual: recalculado.saldo > 0 ? recalculado.fechaEntradaActual : null,
+        esFija: Boolean(stockActual?.esFija)
+      });
+    } else {
+      stockStore.delete(ultimo.codigo);
+    }
     tx.oncomplete = () => { showToast(`↩️ Deshecho: ${ultimo.tipo} ${ultimo.unidades}x ${ultimo.codigo}`); refreshAllViews(); };
+    tx.onerror = () => showToast('❌ No se pudo deshacer el movimiento.');
   }
 
   // Elimina un movimiento y reconstruye el saldo y el estado de cada movimiento
@@ -287,34 +370,23 @@
     const confirmado = window.confirm(`¿Eliminar el movimiento ${eliminado.tipo} de ${eliminado.unidades} ud(s) para ${eliminado.codigo} del ${eliminado.fecha}? Se recalculará el stock. Esta acción no se puede deshacer.`);
     if (!confirmado) return;
 
-    const relacionados = movimientos.filter(m => m.codigo === eliminado.codigo && m.id !== id).sort((a, b) => a.id - b.id);
+    const relacionados = movimientos.filter(m => m.codigo === eliminado.codigo && m.id !== id);
     const stockItems = await getAllFromStore('stock');
     const stockActual = stockItems.find(item => item.codigo === eliminado.codigo);
-    let saldo = 0, fechaEntradaActual = null, ultimaFecha = null;
-    const actualizados = relacionados.map(m => {
-      if (m.tipo === 'ENTRADA') {
-        if (saldo <= 0 || !fechaEntradaActual) fechaEntradaActual = m.fecha;
-        else if (m.fecha < fechaEntradaActual) fechaEntradaActual = m.fecha;
-        saldo += Number(m.unidades) || 0;
-      } else {
-        saldo = Math.max(0, saldo - (Number(m.unidades) || 0));
-        if (saldo === 0) fechaEntradaActual = null;
-      }
-      ultimaFecha = m.fecha;
-      return { ...m, enStockTrasMovimiento: saldo > 0 };
-    });
+    const recalculado = recalcularCodigo(relacionados, eliminado.codigo);
+    const saldo = recalculado.saldo;
 
     const tx = db.transaction(['movimientos', 'stock'], 'readwrite');
     const movStore = tx.objectStore('movimientos'), stockStore = tx.objectStore('stock');
     movStore.delete(id);
-    actualizados.forEach(m => movStore.put(m));
+    recalculado.actualizados.forEach(m => movStore.put(m));
     if (relacionados.length || stockActual?.esFija) {
       stockStore.put({
         codigo: eliminado.codigo,
         unidades: saldo,
         enStock: saldo > 0,
-        ultimaFecha,
-        fechaEntradaActual: saldo > 0 ? fechaEntradaActual : null,
+        ultimaFecha: recalculado.ultimaFecha,
+        fechaEntradaActual: saldo > 0 ? recalculado.fechaEntradaActual : null,
         esFija: Boolean(stockActual?.esFija)
       });
     } else {
@@ -325,9 +397,10 @@
   }
 
   function getAllFromStore(storeName) {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, 'readonly'), req = tx.objectStore(storeName).getAll();
       req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
     });
   }
   async function refreshAllViews() {
@@ -385,7 +458,11 @@
   }
   function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   function importarJSON(event) {
     const file = event.target.files[0]; if (!file) return;
@@ -394,12 +471,55 @@
       try {
         const data = JSON.parse(e.target.result);
         if (!Array.isArray(data.stock) || !Array.isArray(data.movimientos)) throw new Error('Formato inválido');
+        const stockValidos = data.stock.filter(item =>
+          item && /^\d{8}$/.test(String(item.codigo)) &&
+          Number.isInteger(Number(item.unidades)) && Number(item.unidades) >= 0
+        );
+        const movimientosValidos = data.movimientos.filter(m =>
+          m && /^\d{8}$/.test(String(m.codigo)) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(String(m.fecha)) &&
+          (m.tipo === 'ENTRADA' || m.tipo === 'SALIDA') &&
+          Number.isInteger(Number(m.unidades)) && Number(m.unidades) > 0
+        ).map((m, index) => ({
+          id: Number.isInteger(m.id) && m.id > 0 ? m.id : index + 1,
+          codigo: String(m.codigo),
+          fecha: m.fecha,
+          timestamp: typeof m.timestamp === 'string' ? m.timestamp : new Date().toISOString(),
+          tipo: m.tipo,
+          unidades: Number(m.unidades)
+        }));
+        if (movimientosValidos.length !== data.movimientos.length || stockValidos.length !== data.stock.length) {
+          throw new Error('Datos inválidos');
+        }
+        if (movimientosValidos.some(m => m.fecha > getLocalTodayISO())) throw new Error('Fecha futura');
+        const ids = new Set(movimientosValidos.map(m => m.id));
+        if (ids.size !== movimientosValidos.length) throw new Error('IDs duplicados');
+        const fixedByCode = new Map(stockValidos.map(item => [String(item.codigo), Boolean(item.esFija)]));
+        const codigos = [...new Set([
+          ...stockValidos.map(item => String(item.codigo)),
+          ...movimientosValidos.map(m => m.codigo)
+        ])];
+        const stockReconstruido = codigos.map(codigo => {
+          const recalculado = recalcularCodigo(movimientosValidos, codigo);
+          return {
+            codigo,
+            unidades: recalculado.saldo,
+            enStock: recalculado.saldo > 0,
+            ultimaFecha: recalculado.ultimaFecha,
+            fechaEntradaActual: recalculado.saldo > 0 ? recalculado.fechaEntradaActual : null,
+            esFija: fixedByCode.get(codigo) || false
+          };
+        }).filter(item => item.unidades > 0 || item.esFija);
         const tx = db.transaction(['stock', 'movimientos'], 'readwrite'), stockStore = tx.objectStore('stock'), movStore = tx.objectStore('movimientos');
-        stockStore.clear(); movStore.clear(); data.stock.forEach(item => stockStore.put(item)); data.movimientos.forEach(mov => movStore.put(mov));
+        stockStore.clear(); movStore.clear();
+        stockReconstruido.forEach(item => stockStore.put(item));
+        movimientosValidos.forEach(mov => movStore.put(mov));
         tx.oncomplete = () => { showToast('✅ Copia restaurada correctamente.'); refreshAllViews(); };
+        tx.onerror = () => showToast('❌ No se pudo restaurar la copia.');
       } catch (err) { showToast('❌ Archivo de copia no válido.'); }
     };
     reader.readAsText(file);
+    event.target.value = '';
   }
   function escapeHTML(str) {
     return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
