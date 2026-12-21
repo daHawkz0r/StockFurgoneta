@@ -18,6 +18,7 @@
 <div class="container">
   <div class="tabs">
     <button class="tab-btn active" onclick="switchTab('operar')">Escáner</button>
+    <button class="tab-btn" onclick="switchTab('consulta')">Consulta</button>
     <button class="tab-btn" onclick="switchTab('stock')">Stock</button>
     <button class="tab-btn" onclick="switchTab('historial')">Historial</button>
     <button class="tab-btn" onclick="switchTab('backup')">Copia</button>
@@ -50,6 +51,22 @@
       <div id="recent-list"></div>
     </div>
   </section>
+  <section id="tab-consulta" class="hidden">
+    <div class="card">
+      <h2 class="consulta-title">Consultar pieza</h2>
+      <p class="meta consulta-description">Escanea o escribe el código para consultar el stock. Esta consulta no registra ni modifica nada.</p>
+      <button id="btn-consulta-cam" class="btn btn-cam" onclick="toggleConsultaScanner()">📷 Activar cámara</button>
+      <div id="consulta-reader-wrapper"><div id="consulta-reader"></div></div>
+      <label for="consulta-input">Código de barras / Referencia</label>
+      <div class="consulta-input-row">
+        <input type="text" id="consulta-input" placeholder="Escribe 8 dígitos..." autocomplete="off" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" />
+        <button type="button" class="consulta-btn" onclick="consultarStock()">Consultar</button>
+      </div>
+      <div id="consulta-result" class="consulta-result" aria-live="polite">
+        <div class="meta">El resultado aparecerá aquí.</div>
+      </div>
+    </div>
+  </section>
   <section id="tab-stock" class="hidden">
     <div class="card">
       <input type="text" id="search-stock" placeholder="🔍 Filtrar por código..." inputmode="numeric" pattern="[0-9]*" oninput="filtrarSoloDigitos(this); renderStock()" />
@@ -79,12 +96,16 @@
   const DB_NAME = 'FurgonetaInventarioDB';
   const DB_VERSION = 1;
   const DIAS_LIMITE_DEVOLUCION = 3;
+  const DIAS_LIMITE_CONSULTA_DEVOLUCION = 5;
   const SCAN_COOLDOWN_MS = 2000;
   const SCAN_IDLE_TIMEOUT_MS = 60000;
   let db;
   let currentMode = 'ENTRADA';
   let html5QrCode = null;
   let isScanning = false;
+  let consultaQrCode = null;
+  let isConsultaScanning = false;
+  let consultaLastScanTime = 0;
   let lastScanTime = 0;
   let scanIdleTimer = null;
   let audioCtx = null;
@@ -126,6 +147,7 @@
 
   window.addEventListener('DOMContentLoaded', async () => {
     configurarValidacionCodigo();
+    configurarConsultaCodigo();
     configurarValidacionUnidades();
     setTodayDate();
     try {
@@ -185,11 +207,108 @@
     input.value = input.value.replace(/\D/g, '');
   }
   function switchTab(tabName) {
-    ['operar', 'stock', 'historial', 'backup'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== tabName));
-    const map = { operar: 0, stock: 1, historial: 2, backup: 3 };
+    ['operar', 'consulta', 'stock', 'historial', 'backup'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== tabName));
+    const map = { operar: 0, consulta: 1, stock: 2, historial: 3, backup: 4 };
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === map[tabName]));
     if (tabName !== 'operar' && isScanning) stopScanner();
+    if (tabName !== 'consulta' && isConsultaScanning) stopConsultaScanner();
     refreshAllViews();
+  }
+  function configurarConsultaCodigo() {
+    const input = document.getElementById('consulta-input');
+    input.addEventListener('input', () => {
+      input.value = input.value.replace(/\D/g, '').slice(0, 8);
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') consultarStock();
+    });
+  }
+  async function consultarStock(codigoForzado = null) {
+    const input = document.getElementById('consulta-input');
+    const codigo = String(codigoForzado ?? input.value).trim().replace(/\D/g, '');
+    const resultado = document.getElementById('consulta-result');
+    if (!/^\d{8}$/.test(codigo)) {
+      resultado.innerHTML = '<div class="consulta-status consulta-status-error">Introduce un código válido de 8 dígitos.</div>';
+      return;
+    }
+    if (codigoForzado) input.value = codigo;
+    try {
+      const item = await new Promise((resolve, reject) => {
+        const tx = db.transaction('stock', 'readonly');
+        const request = tx.objectStore('stock').get(codigo);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+        tx.onerror = () => reject(tx.error);
+      });
+      if (!item || Number(item.unidades) <= 0) {
+        resultado.innerHTML = `<div class="consulta-status consulta-status-empty"><span class="consulta-result-title">${escapeHTML(codigo)}</span><strong>SIN EXISTENCIAS</strong><span>Esta pieza no tiene unidades disponibles en el stock de la furgoneta.</span><button type="button" class="consulta-add-btn" onclick="añadirUnidadDesdeConsulta('${escapeHTML(codigo)}')">＋ Añadir 1 unidad al stock</button></div>`;
+        return;
+      }
+      if (item.esFija) {
+        resultado.innerHTML = `<div class="consulta-status consulta-status-fixed"><span class="consulta-result-title">${escapeHTML(codigo)}</span><strong>PIEZA FIJA EN STOCK</strong><span>${Number(item.unidades)} uds en la furgoneta</span></div>`;
+        return;
+      }
+      const fechaEntrada = item.fechaEntradaActual || item.ultimaFecha;
+      const diasEnStock = calcularDiasTranscurridos(fechaEntrada);
+      const debeDevolverse = diasEnStock > DIAS_LIMITE_CONSULTA_DEVOLUCION;
+      resultado.innerHTML = `<div class="consulta-status ${debeDevolverse ? 'consulta-status-return' : 'consulta-status-available'}"><span class="consulta-result-title">${escapeHTML(codigo)}</span>${debeDevolverse ? `<strong class="consulta-return-alert">DEVOLVER</strong><span class="consulta-days-alert">${diasEnStock} días en stock</span>` : `<strong>PIEZA EN STOCK</strong><span>${diasEnStock} ${diasEnStock === 1 ? 'día' : 'días'} en stock</span>`}<span>${Number(item.unidades)} uds en la furgoneta</span></div>`;
+    } catch (error) {
+      console.error(error);
+      resultado.innerHTML = '<div class="consulta-status consulta-status-error">No se pudo consultar la base de datos.</div>';
+    }
+  }
+  function añadirUnidadDesdeConsulta(codigo) {
+    registrarMovimiento(codigo, 'ENTRADA', 1, false, () => consultarStock(codigo));
+  }
+  async function toggleConsultaScanner() {
+    if (isConsultaScanning) await stopConsultaScanner();
+    else await startConsultaScanner();
+  }
+  async function startConsultaScanner() {
+    const wrapper = document.getElementById('consulta-reader-wrapper');
+    const button = document.getElementById('btn-consulta-cam');
+    wrapper.style.display = 'block';
+    button.textContent = '⏹️ Detener cámara';
+    button.classList.add('scanning');
+    try {
+      consultaQrCode = new Html5Qrcode('consulta-reader');
+      await consultaQrCode.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 140 } }, decodedText => {
+        const codigo = decodedText.trim().replace(/\D/g, '');
+        if (!/^\d{8}$/.test(codigo)) {
+          document.getElementById('consulta-result').innerHTML = '<div class="consulta-status consulta-status-error">El código leído no tiene 8 dígitos.</div>';
+          return;
+        }
+        const now = Date.now();
+        if (now - consultaLastScanTime < SCAN_COOLDOWN_MS) return;
+        consultaLastScanTime = now;
+        playBeep(1800, 180);
+        if (navigator.vibrate) navigator.vibrate(70);
+        consultarStock(codigo);
+      }, () => {});
+      isConsultaScanning = true;
+    } catch (error) {
+      console.error(error);
+      wrapper.style.display = 'none';
+      button.textContent = '📷 Activar cámara';
+      button.classList.remove('scanning');
+      showToast('No se pudo abrir la cámara (requiere HTTPS o permisos).');
+    }
+  }
+  async function stopConsultaScanner() {
+    const wrapper = document.getElementById('consulta-reader-wrapper');
+    const button = document.getElementById('btn-consulta-cam');
+    if (consultaQrCode && isConsultaScanning) {
+      try {
+        await consultaQrCode.stop();
+        consultaQrCode.clear();
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    isConsultaScanning = false;
+    wrapper.style.display = 'none';
+    button.textContent = '📷 Activar cámara';
+    button.classList.remove('scanning');
   }
   function setMode(mode) {
     currentMode = mode;
@@ -262,7 +381,7 @@
       tx.oncomplete = () => { showToast(item.esFija ? `📌 ${codigo} marcada como pieza fija de stock` : `🔓 ${codigo} pasa a pieza normal`); refreshAllViews(); };
     };
   }
-  function registrarMovimiento(codigoForzado = null, modoForzado = null, unidadesForzadas = null, desdeCamara = false) {
+  function registrarMovimiento(codigoForzado = null, modoForzado = null, unidadesForzadas = null, desdeCamara = false, alCompletar = null) {
     const codigo = String(codigoForzado ?? document.getElementById('barcode-input').value).trim().replace(/\D/g, '');
     const tipo = modoForzado ?? currentMode;
     const unidadesSolicitadas = unidadesForzadas ?? parseInt(document.getElementById('qty-input').value, 10);
@@ -307,6 +426,7 @@
     tx.oncomplete = () => {
       if (!codigoForzado) { document.getElementById('barcode-input').value = ''; document.getElementById('qty-input').value = '1'; }
       showToast(`${desdeCamara ? '⚡ Auto' : '✅'} ${tipo}: ${tipo === 'ENTRADA' ? '+' : '-'}${unidades} ${codigo}`); refreshAllViews();
+      if (alCompletar) alCompletar();
     };
     tx.onerror = () => showToast('❌ No se pudo guardar el movimiento.');
   }

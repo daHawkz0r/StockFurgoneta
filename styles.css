@@ -55,7 +55,7 @@ header h1 {
 }
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   margin-bottom: 14px;
 }
@@ -64,8 +64,8 @@ header h1 {
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 10px 4px;
-  font-size: 0.8rem;
+  padding: 10px 2px;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -116,6 +116,70 @@ header h1 {
   background: #000;
 }
 #reader { width: 100%; }
+#consulta-reader-wrapper {
+  display: none;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+  background: #000;
+}
+#consulta-reader { width: 100%; }
+.consulta-title { margin: 0 0 6px; }
+.consulta-description { margin: 0 0 14px; line-height: 1.45; }
+.consulta-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: start;
+}
+.consulta-input-row input { margin-bottom: 0; }
+.consulta-btn {
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.consulta-result { margin-top: 14px; }
+.consulta-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-align: center;
+  line-height: 1.4;
+}
+.consulta-result-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.consulta-status > strong { font-size: 1.1rem; }
+.consulta-status-empty { background: rgba(148, 163, 184, 0.1); color: #cbd5e1; }
+.consulta-add-btn {
+  margin-top: 4px;
+  padding: 11px 14px;
+  border: 1px solid var(--in);
+  border-radius: 10px;
+  background: var(--in-dark);
+  color: #ecfdf5;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.consulta-status-fixed { background: rgba(56, 189, 248, 0.12); border-color: var(--accent); color: #bae6fd; }
+.consulta-status-available { background: rgba(16, 185, 129, 0.12); border-color: var(--in); color: #a7f3d0; }
+.consulta-status-return { background: var(--overdue-bg); border: 2px solid var(--overdue-border); color: #fecaca; }
+.consulta-return-alert { font-size: 1.7rem !important; color: #fca5a5; }
+.consulta-days-alert { font-size: 1.35rem; font-weight: 800; color: #fff; }
+.consulta-status-error { background: rgba(239, 68, 68, 0.12); border-color: var(--out); color: #fecaca; }
 .auto-hint {
   display: none;
   margin-bottom: 12px;
